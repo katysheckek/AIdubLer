@@ -23,11 +23,11 @@ from src.ai.quiz.quiz import (
 )
 
 CHUNKS = [
-    {"text": "Молекула — мельчайшая частица вещества. " * 12,
+    {"text": "Молекула - мельчайшая частица вещества. " * 12,
      "source": "Химия.pdf", "location": "page:3", "distance": 0.2},
     {"text": "Атом состоит из ядра и электронов. " * 12,
      "source": "Химия.pdf", "location": "page:4", "distance": 0.3},
-    {"text": "Аллотропия — существование простых веществ одного элемента. " * 8,
+    {"text": "Аллотропия - существование простых веществ одного элемента. " * 8,
      "source": "Химия.docx", "location": "document", "distance": 0.4},
 ]
 
@@ -184,7 +184,7 @@ class InsufficientMaterialTests(unittest.TestCase):
         self.assert_insufficient(FakeRetriever(chunks=blank))
 
     def test_more_questions_need_more_material(self):
-        # 3 фрагмента ≈ 1.6k символов: на 3 вопроса хватает, на 10 — нет
+        # 3 фрагмента ≈ 1.6k символов: на 3 вопроса хватает, на 10 - нет
         make_service(FakeLLM(payload(3))).generate_quiz("молекула", 3)
         self.assert_insufficient(FakeRetriever(), n=10)
 
