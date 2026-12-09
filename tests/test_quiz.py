@@ -76,7 +76,14 @@ def payload(n=3, **overrides):
     return json.dumps({"questions": questions}, ensure_ascii=False)
 
 
-def make_service(llm, retriever=None, seed=0):
+def relevance_response(relevant=True):
+    return json.dumps({"relevant": relevant})
+
+
+def make_service(llm, retriever=None, seed=0, check_relevance=True):
+    if check_relevance:
+        llm.responses.insert(0, relevance_response(True))
+
     return QuizService(
         retriever=retriever or FakeRetriever(),
         llm=llm,
@@ -202,7 +209,7 @@ class InvalidModelResponseTests(unittest.TestCase):
 
     def test_not_json(self):
         llm = self.assert_invalid("Извините, не могу.", "Всё равно не могу.")
-        self.assertEqual(len(llm.calls), 2)
+        self.assertEqual(len(llm.calls), 3)
 
     def test_empty_response(self):
         self.assert_invalid("", "")
@@ -239,9 +246,9 @@ class InvalidModelResponseTests(unittest.TestCase):
         llm = FakeLLM("не JSON", payload(3))
         quiz = make_service(llm).generate_quiz("молекула", 3)
         self.assertEqual(len(quiz["questions"]), 3)
-        self.assertEqual(len(llm.calls), 2)
+        self.assertEqual(len(llm.calls), 3)
         # при повторе модели сообщили, что именно не так
-        self.assertIn("не прошёл проверку", llm.calls[1][-1]["content"])
+        self.assertIn("не прошёл проверку", llm.calls[2][-1]["content"])
 
     def test_quiz_not_stored_when_invalid(self):
         service = make_service(FakeLLM("мусор", "мусор"))
@@ -256,7 +263,7 @@ class ModelUnavailableTests(unittest.TestCase):
         service = make_service(llm)
         with self.assertRaises(ModelUnavailableError):
             service.generate_quiz("молекула", 3)
-        self.assertEqual(len(llm.calls), 1)
+        self.assertEqual(len(llm.calls), 2)
 
 
 class CheckAnswersTests(unittest.TestCase):
@@ -356,9 +363,16 @@ class QuizNotFoundTests(unittest.TestCase):
         from src.ai.quiz.quiz import (QuizStore)
 
         store = QuizStore(max_items=2)
+
+        relevance = json.dumps({"relevant": True})
+
         service = QuizService(
             retriever=FakeRetriever(),
-            llm=FakeLLM(payload(2), payload(2), payload(2)),
+            llm=FakeLLM(
+                relevance, payload(2),
+                relevance, payload(2),
+                relevance, payload(2),
+            ),
             store=store,
             rng=random.Random(0),
         )
@@ -384,6 +398,80 @@ class ErrorContractTests(unittest.TestCase):
         }
         self.assertEqual(len(codes), 7)
 
+class TopicRelevanceTests(unittest.TestCase):
+
+    def test_irrelevant_topic_is_rejected_before_question_generation(self):
+        llm = FakeLLM(
+            relevance_response(False),
+            payload(3),
+        )
+        service = make_service(
+            llm,
+            check_relevance=False,
+        )
+
+        with self.assertRaises(InsufficientMaterialError) as ctx:
+            service.generate_quiz("яблоко", 3)
+
+        self.assertIn("нет достаточной информации", str(ctx.exception))
+        self.assertEqual(len(llm.calls), 1)
+        self.assertEqual(len(service._store._items), 0)
+
+    def test_relevant_topic_with_profanity_is_accepted(self):
+        chunks = [
+            {
+                "text": (
+                    "Слово «жопа» относится к грубой разговорной лексике. "
+                    "Оно употребляется в разговорной речи. " * 15
+                ),
+                "source": "Русский язык.pdf",
+                "location": "page:1",
+                "distance": 0.1,
+            },
+            {
+                "text": (
+                    "Это слово имеет стилистическую окраску и относится "
+                    "к просторечным выражениям. " * 15
+                ),
+                "source": "Русский язык.pdf",
+                "location": "page:2",
+                "distance": 0.2,
+            },
+        ]
+
+        llm = FakeLLM(
+            relevance_response(True),
+            payload(3),
+        )
+        service = make_service(
+            llm,
+            retriever=FakeRetriever(chunks=chunks),
+            check_relevance=False,
+        )
+
+        quiz = service.generate_quiz("жопа", 3)
+
+        self.assertEqual(len(quiz["questions"]), 3)
+        self.assertEqual(len(llm.calls), 2)
+
+    def test_profane_topic_without_material_coverage_is_rejected(self):
+        llm = FakeLLM(relevance_response(False), payload(3))
+        service = make_service(llm, check_relevance=False)
+
+        with self.assertRaises(InsufficientMaterialError):
+            service.generate_quiz("жопа", 3)
+
+        self.assertEqual(len(llm.calls), 1)
+        self.assertEqual(len(service._store._items), 0)
+
+    def test_invalid_relevance_response_is_rejected(self):
+        llm = FakeLLM("не JSON")
+        service = make_service(llm, check_relevance=False)
+
+        with self.assertRaises(InvalidModelResponseError):
+            service.generate_quiz("молекула", 3)
+
+        self.assertEqual(len(llm.calls), 1)
 
 if __name__ == "__main__":
     unittest.main()
