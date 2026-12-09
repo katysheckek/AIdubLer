@@ -1,9 +1,12 @@
+import logging
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .db import connect_db
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,8 @@ def create_project(
     name: str,
     goal: str = "",
     description: str = "",
+    *,
+    owner_id: int | None = None,
 ) -> Project:
     """Проверяет данные, сохраняет проект и возвращает его."""
     name = _normalize_text(name, "name")
@@ -55,11 +60,11 @@ def create_project(
             cursor = connection.execute(
                 """
                 INSERT INTO projects (
-                    name, goal, description, created_at, updated_at
+                    name, goal, description, created_at, updated_at, owner_id
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (name, goal, description, now, now),
+                (name, goal, description, now, now, owner_id),
             )
 
             project_id = cursor.lastrowid
@@ -81,6 +86,8 @@ def create_project(
 def get_project(
     db_path: str | Path,
     project_id: int,
+    *,
+    owner_id: int | None = None,
 ) -> Project:
     """Возвращает проект или сообщает, что он отсутствует."""
     with closing(connect_db(db_path)) as connection:
@@ -88,9 +95,9 @@ def get_project(
             """
             SELECT id, name, goal, description, created_at, updated_at
             FROM projects
-            WHERE id = ?
+            WHERE id = ? AND owner_id IS ?
             """,
-            (project_id,),
+            (project_id, owner_id),
         ).fetchone()
 
     if row is None:
@@ -100,15 +107,17 @@ def get_project(
 
     return Project(**dict(row))
 
-def list_projects(db_path: str | Path) -> list[Project]:
+def list_projects(db_path: str | Path, *, owner_id: int | None = None) -> list[Project]:
     """Возвращает проекты в порядке их ID."""
     with closing(connect_db(db_path)) as connection:
         rows = connection.execute(
             """
             SELECT id, name, goal, description, created_at, updated_at
             FROM projects
+            WHERE owner_id IS ?
             ORDER BY id
-            """
+            """,
+            (owner_id,),
         ).fetchall()
 
     return [Project(**dict(row)) for row in rows]
@@ -121,6 +130,7 @@ def update_project(
     name: str | None = None,
     goal: str | None = None,
     description: str | None = None,
+    owner_id: int | None = None,
 ) -> Project:
     """Изменяет только переданные поля проекта."""
     if name is not None:
@@ -137,7 +147,7 @@ def update_project(
         description = _normalize_text(description, "description")
 
     if name is None and goal is None and description is None:
-        return get_project(db_path, project_id)
+        return get_project(db_path, project_id, owner_id=owner_id)
 
     now = datetime.now(UTC).isoformat()
 
@@ -150,11 +160,11 @@ def update_project(
                     goal = COALESCE(?, goal),
                     description = COALESCE(?, description),
                     updated_at = ?
-                WHERE id = ?
+                WHERE id = ? AND owner_id IS ?
                 RETURNING
                     id, name, goal, description, created_at, updated_at
                 """,
-                (name, goal, description, now, project_id),
+                (name, goal, description, now, project_id, owner_id),
             ).fetchone()
 
             if row is None:
@@ -168,16 +178,34 @@ def update_project(
 def delete_project(
     db_path: str | Path,
     project_id: int,
+    *,
+    owner_id: int | None = None,
+    storage_dir: str | Path | None = None,
 ) -> None:
     """Удаляет проект или сообщает, что он отсутствует."""
     with closing(connect_db(db_path)) as connection:
         with connection:
-            cursor = connection.execute(
-                "DELETE FROM projects WHERE id = ?",
+            connection.execute("BEGIN IMMEDIATE")
+            files = connection.execute(
+                "SELECT storage_path FROM documents WHERE project_id = ?",
                 (project_id,),
+            ).fetchall() if storage_dir is not None else []
+            cursor = connection.execute(
+                "DELETE FROM projects WHERE id = ? AND owner_id IS ?",
+                (project_id, owner_id),
             )
 
             if cursor.rowcount == 0:
                 raise ProjectNotFoundError(
                     f"Проект с ID {project_id} не найден."
                 )
+
+    if storage_dir is not None:
+        project_dir = Path(storage_dir).resolve() / str(project_id)
+        for row in files:
+            path = Path(row["storage_path"])
+            try:
+                if path.parent == project_dir and path.resolve().parent == project_dir:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Не удалось удалить файл проекта %s", project_id)
