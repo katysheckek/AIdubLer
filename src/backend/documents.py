@@ -1,7 +1,8 @@
-import shutil
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from email.errors import HeaderParseError
+from email.header import decode_header, make_header
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO
@@ -10,7 +11,10 @@ from src.ai.fragmentation.chunking import chunk_documents
 from src.ai.fragmentation.loaders import SUPPORTED_EXTENSIONS, load_document
 
 from .db import connect_db
-from .projects import ValidationError, get_project
+from .projects import ProjectNotFoundError, ValidationError, get_project
+
+
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,22 @@ class DocumentProcessingError(ValidationError):
     """Текст не удалось извлечь из документа."""
 
 
+class DocumentTooLargeError(ValidationError):
+    pass
+
+
+def _original_filename(filename: str) -> str:
+    if filename.startswith("=?") and filename.endswith("?="):
+        try:
+            filename = str(make_header(decode_header(filename)))
+        except (HeaderParseError, LookupError, UnicodeError) as error:
+            raise ValidationError("Не удалось прочитать имя файла.") from error
+    name = Path(filename.replace("\\", "/")).name
+    if not name.strip() or any(character in name for character in "\x00\r\n"):
+        raise ValidationError("Укажите имя файла.")
+    return name
+
+
 def _process_document(path: Path, original_filename: str) -> list[dict]:
     try:
         sections = load_document(path)
@@ -70,13 +90,12 @@ def upload_document(
     project_id: int,
     filename: str,
     content: BinaryIO,
+    *,
+    owner_id: int | None = None,
 ) -> Document:
     """Принимает файл, извлекает текст и сохраняет документ с фрагментами."""
-    get_project(db_path, project_id)
-    # Браузер может передать путь Windows; имя не используется как путь хранения.
-    original_filename = Path(filename.replace("\\", "/")).name
-    if not original_filename or "\x00" in original_filename:
-        raise ValidationError("Укажите имя файла.")
+    project = get_project(db_path, project_id, owner_id=owner_id)
+    original_filename = _original_filename(filename)
 
     extension = Path(original_filename).suffix.lower()
     if extension not in SUPPORTED_EXTENSIONS:
@@ -94,9 +113,13 @@ def upload_document(
             dir=project_dir, suffix=extension, delete=False
         ) as destination:
             stored_path = Path(destination.name)
-            shutil.copyfileobj(content, destination, length=1024 * 1024)
+            size_bytes = 0
+            while block := content.read(1024 * 1024):
+                size_bytes += len(block)
+                if size_bytes > MAX_UPLOAD_BYTES:
+                    raise DocumentTooLargeError("Размер документа превышает 20 МБ.")
+                destination.write(block)
 
-        size_bytes = stored_path.stat().st_size
         if size_bytes == 0:
             raise ValidationError("Файл пуст. Загрузите документ с текстом.")
 
@@ -104,6 +127,12 @@ def upload_document(
         created_at = datetime.now(UTC).isoformat()
         with closing(connect_db(db_path)) as connection:
             with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if connection.execute(
+                    "SELECT 1 FROM projects WHERE id = ? AND owner_id IS ? AND created_at = ?",
+                    (project_id, owner_id, project.created_at),
+                ).fetchone() is None:
+                    raise ProjectNotFoundError(f"Проект с ID {project_id} не найден.")
                 cursor = connection.execute(
                     """
                     INSERT INTO documents (
@@ -152,31 +181,39 @@ def upload_document(
     )
 
 
-def list_documents(db_path: str | Path, project_id: int) -> list[Document]:
+def list_documents(
+    db_path: str | Path, project_id: int, *, owner_id: int | None = None,
+) -> list[Document]:
     """Возвращает только документы указанного проекта."""
-    get_project(db_path, project_id)
+    get_project(db_path, project_id, owner_id=owner_id)
     with closing(connect_db(db_path)) as connection:
         rows = connection.execute(
-            "SELECT * FROM documents WHERE project_id = ? ORDER BY id",
-            (project_id,),
+            """
+            SELECT documents.* FROM documents
+            JOIN projects ON projects.id = documents.project_id
+            WHERE project_id = ? AND projects.owner_id IS ?
+            ORDER BY documents.id
+            """,
+            (project_id, owner_id),
         ).fetchall()
     return [Document(**dict(row)) for row in rows]
 
 
 def list_project_chunks(
-    db_path: str | Path, project_id: int
+    db_path: str | Path, project_id: int, *, owner_id: int | None = None,
 ) -> list[DocumentChunk]:
     """Находит фрагменты проекта через связь с исходными документами."""
-    get_project(db_path, project_id)
+    get_project(db_path, project_id, owner_id=owner_id)
     with closing(connect_db(db_path)) as connection:
         rows = connection.execute(
             """
             SELECT chunks.*
             FROM document_chunks AS chunks
             JOIN documents ON documents.id = chunks.document_id
-            WHERE documents.project_id = ?
+            JOIN projects ON projects.id = documents.project_id
+            WHERE documents.project_id = ? AND projects.owner_id IS ?
             ORDER BY documents.id, chunks.id
             """,
-            (project_id,),
+            (project_id, owner_id),
         ).fetchall()
     return [DocumentChunk(**dict(row)) for row in rows]
