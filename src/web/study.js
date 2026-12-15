@@ -410,33 +410,6 @@ function drawWeek() {
   });
 }
 
-function drawOrb() {
-  const ctx = $('orb').getContext('2d');
-  ctx.translate(320, 260);
-  const glow = ctx.createRadialGradient(0, 0, 10, 0, 0, 258);
-  glow.addColorStop(0, '#7255fa50');
-  glow.addColorStop(1, '#795df000');
-  ctx.fillStyle = glow;
-  ctx.fillRect(-320, -260, 640, 520);
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.rotate(-0.4);
-  for (let i = 0; i < 145; i++) {
-    const t = i / 145;
-    ctx.beginPath();
-    for (let j = 0; j <= 320; j++) {
-      const angle = j * Math.PI / 160;
-      const wave = Math.sin(3 * angle + t * 5);
-      const radius = 145 + 27 * wave + 13 * Math.cos(angle * 2 - 4 * t);
-      const x = radius * Math.cos(angle) + 32 * Math.sin(angle * 2 + t * 4);
-      const y = radius * Math.sin(angle) * (0.25 + 0.75 * Math.sin(t * Math.PI)) + 53 * Math.cos(t * Math.PI);
-      ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = 'hsla(' + (185 + 110 * t) + ',98%,62%,0.27)';
-    ctx.lineWidth = 1.25;
-    ctx.stroke();
-  }
-}
-
 document.querySelectorAll('[data-icon]').forEach(node => node.replaceWith(icon(node.dataset.icon)));
 $('new').onclick = newProject;
 $('attach').onclick = $('upload').onclick = chooseFile;
@@ -456,7 +429,6 @@ for (const [button, panel] of [['shelf', 'library'], ['stats', 'progress']]) {
   $(button).onclick = () => { $(panel).classList.add('open'); $('veil').hidden = false; };
 }
 drawWeek();
-drawOrb();
 if (!sessionStorage.getItem('token')) login();
 else run('Открываем проекты…', async () => {
   state.ai = (await api('/capabilities')).ai;
