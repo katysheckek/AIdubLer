@@ -448,7 +448,7 @@ $('close').onclick = () => $('modal').close();
 $('account').onclick = () => {
   hidePanels();
   const content = modal('Мой аккаунт');
-  content.append(element('p', state.ai ? 'Ключ OpenRouter настроен.' : 'Сейчас доступен локальный поиск. Для ИИ добавьте OPENROUTER_API_KEY в .env и перезапустите приложение.'));
+  content.append(element('p', state.ai ? 'Ключ OpenRouter настроен.' : 'OPENROUTER_API_KEY'));
   content.append(row('CircleUserRound', 'Войти с другим токеном', login));
 };
 $('veil').onclick = hidePanels;
