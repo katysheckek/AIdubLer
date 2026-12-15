@@ -1,5 +1,28 @@
 # AIdubLer
-ai-tutor
+
+## Показ через браузер
+
+На Windows запустите `start-demo.cmd`. Из установленного окружения можно также
+выполнить `python app.py`. При первой установке потребуется Python 3.12+ и
+`uv sync --locked`. Демо открывается на 127.0.0.1:8010. Оставьте окно сервера
+открытым до конца показа. Остановка — Ctrl+C. При следующем запуске данные
+останутся в `work/demo/`, а браузер получит новый токен демо-аккаунта.
+
+1. Создайте проект «Химия» и выберите `materials/Химия. Вещество.pdf`.
+2. Спросите «Что такое валентность?» и откройте ссылку под ответом.
+   Сверьте определение на странице 4. Закройте страницу крестиком.
+3. Спросите «Сколько спутников у Марса?» В лекции нет ответа на этот вопрос.
+
+Режим «Цитаты из файлов» ищет фразы по словам в тексте на компьютере.
+Для режима «ИИ · OpenRouter» и генерации тестов задайте `OPENROUTER_API_KEY`
+в локальном `.env` и перезапустите сервер. Пустое значение
+`AIDUBLER_EMBEDDING_MODEL=` оставляет поиск локальным и с ключом.
+Для ответа модель получает вопрос, найденные фрагменты и часть диалога.
+При удалённом вычислении эмбеддингов провайдер также получает поисковые
+запросы и фрагменты, для которых ещё нет сохранённых векторов.
+Для репетиции проверьте ответ со ссылкой в режиме ИИ. При ошибке провайдера
+переключитесь на цитаты и повторите вопрос.
+
 ### AI-Powered Adaptive Learning Platform
 
 An AI-powered platform for studying your own materials with a personal AI tutor. Users upload documents, explore them through explanations and dialogue, complete practice activities, receive feedback, and track their progress.
@@ -44,7 +67,6 @@ The first version includes:
 - The AI may make mistakes or misinterpret materials; responses should be grounded in uploaded sources and allow verification.
 - Processing large documents and generating responses may take time.
 - Using external AI services creates API costs.
-=======
 
 Учебные проекты, материалы, ИИ-тьютор, квизы и прогресс. Backend использует
 FastAPI, SQLite и OpenRouter.
@@ -139,10 +161,6 @@ API принимает PDF, DOCX и PPTX размером до 20 МиБ. Пре
 PDF, для открытия которого PyMuPDF применяет восстановление, и PDF с паролем
 отклоняются. Скан без извлекаемого текста требует OCR; OCR пока не реализован.
 
-ai-tutor
-Порядок ручной проверки и фактические результаты: [docs/manual-document-check.md](docs/manual-document-check.md).
-main
-=======
 Результаты ручной проверки первоначальной загрузки документов приведены в
 [docs/manual-document-check.md](docs/manual-document-check.md).
 

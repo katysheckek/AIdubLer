@@ -34,6 +34,7 @@ class ConversationUpdate(Input):
 
 class MessageCreate(Input):
     content: LongText
+    local: bool = False
 
 
 class QuizCreate(Input):

@@ -3,10 +3,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
+import pymupdf
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 
 from src.backend.accounts import DEFAULT_DB, authenticate
 from src.backend.ai import AIResponseError, AIUnavailableError, OpenRouter, Provider
@@ -54,6 +56,9 @@ def create_app(
         yield
 
     app = FastAPI(title="AIdubLer", lifespan=lifespan)
+    web = PROJECT_ROOT / "src" / "web"
+    app.mount("/assets", StaticFiles(directory=web), name="assets")
+    provider = provider or OpenRouter()
     bearer = HTTPBearer(auto_error=False)
 
     def current_owner(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> int:
@@ -63,6 +68,32 @@ def create_app(
         return owner_id
 
     Owner = Annotated[int, Depends(current_owner)]
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(web / "index.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/capabilities")
+    def capabilities(owner_id: Owner) -> dict:
+        return {"ai": bool(provider.api_key) if isinstance(provider, OpenRouter) else True}
+
+    @app.get("/projects/{project_id}/documents/{document_id}/pages/{page}", tags=["Материалы"])
+    def pdf_page(project_id: int, document_id: int, page: int, owner_id: Owner) -> Response:
+        documents = list_documents(db_path, project_id, owner_id=owner_id)
+        document = next((item for item in documents if item.id == document_id), None)
+        if not document or page < 1:
+            raise HTTPException(404, "Страница не найдена.")
+        path = Path(document.storage_path).resolve()
+        if (path.parent != Path(storage_dir).resolve() / str(project_id)
+                or path.suffix.lower() != ".pdf" or not path.is_file()):
+            raise HTTPException(404, "Исходный PDF недоступен.")
+        with pymupdf.open(path) as pdf:
+            if page > len(pdf):
+                raise HTTPException(404, "Страница не найдена.")
+            sheet = pdf[page - 1]
+            scale = min(2, 2000 / max(sheet.rect.width, sheet.rect.height))
+            image = sheet.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png")
+        return Response(image, media_type="image/png", headers={"Cache-Control": "private, no-store"})
 
     @app.exception_handler(LearningRecordNotFoundError)
     @app.exception_handler(ProjectNotFoundError)
@@ -132,7 +163,7 @@ def create_app(
     def chunks(project_id: int, owner_id: Owner) -> list[DocumentChunk]:
         return list_project_chunks(db_path, project_id, owner_id=owner_id)
 
-    app.include_router(learning_router(db_path, current_owner, provider or OpenRouter()))
+    app.include_router(learning_router(db_path, current_owner, provider))
 
     return app
 

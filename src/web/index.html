@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>AIdubLer · Учебные проекты</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/study.js" defer></script>
+</head>
+<body>
+  <aside id="library">
+    <div class="brand"><i data-icon="AudioLines"></i>AIdubLer</div>
+    <div class="label">Мои проекты<button id="new" title="Создать проект" aria-label="Создать проект"><i data-icon="Plus"></i></button></div>
+    <nav id="projects"></nav>
+    <section>
+      <div class="label">Материалы</div>
+      <div id="documents"></div>
+      <button class="upload" id="upload"><i data-icon="Upload"></i>Загрузить файл</button>
+      <input id="file" type="file" accept=".pdf,.docx,.pptx" hidden>
+      <small>PDF, DOCX, PPTX до 20 МиБ</small>
+    </section>
+    <section>
+      <div class="label">Диалоги<button id="newChat" title="Новый диалог" aria-label="Новый диалог"><i data-icon="SquarePen"></i></button></div>
+      <div id="dialogs"></div>
+    </section>
+    <button class="account" id="account"><i data-icon="CircleUserRound"></i>Мой аккаунт<i data-icon="ChevronRight"></i></button>
+  </aside>
+  <main>
+    <header>
+      <button id="shelf" class="mobile" aria-label="Проекты"><i data-icon="Menu"></i></button>
+      <h1 id="projectName">Учебные проекты</h1>
+      <div class="tabs">
+        <button id="chatTab" class="active"><i data-icon="MessagesSquare"></i>Чат</button>
+        <button id="quizTab"><i data-icon="ListChecks"></i>Тесты</button>
+      </div>
+      <button id="stats" class="mobile" aria-label="Прогресс"><i data-icon="ChartPie"></i></button>
+    </header>
+    <div id="chat">
+      <div id="welcome">
+        <canvas id="orb" width="640" height="520" aria-hidden="true"></canvas>
+        <h2 id="greeting">С чего начнём?</h2>
+        <p id="guidance"></p>
+        <button id="start" class="primary"></button>
+      </div>
+      <div id="messages" role="log" hidden></div>
+      <form id="composer">
+        <textarea id="question" rows="2" maxlength="4000" placeholder="Задайте вопрос по материалам…" aria-label="Вопрос"></textarea>
+        <div class="controls">
+          <button type="button" id="attach" title="Прикрепить материал" aria-label="Прикрепить материал"><i data-icon="Paperclip"></i></button>
+          <select id="mode" aria-label="Режим ответа">
+            <option value="local">Цитаты из файлов</option>
+            <option value="ai">ИИ · OpenRouter</option>
+          </select>
+          <button id="send" class="primary" aria-label="Отправить вопрос"><i data-icon="ArrowUp"></i></button>
+        </div>
+      </form>
+      <small id="privacy"></small>
+    </div>
+    <div id="quizzes" hidden>
+      <h2>Тесты по материалам</h2>
+      <form id="generate">
+        <input id="topic" placeholder="Тема теста" aria-label="Тема теста" required maxlength="160">
+        <input id="amount" aria-label="Число вопросов" type="number" min="1" max="10" value="3" required>
+        <button class="primary">Создать тест</button>
+      </form>
+      <p id="quizHint"></p>
+      <div id="quizList"></div>
+      <div id="exercise"></div>
+    </div>
+    <div id="error" role="alert" hidden></div>
+  </main>
+  <aside id="progress">
+    <div class="date"><i data-icon="CalendarDays"></i><b id="today"></b></div>
+    <div id="week"></div>
+    <section>
+      <h3>Мой прогресс</h3>
+      <div class="ring" id="ring"><div><strong id="percent">—</strong><small>верных ответов</small></div></div>
+      <div class="metric"><span><i data-icon="Files"></i>Материалов</span><b id="files">0</b></div>
+      <div class="metric"><span><i data-icon="MessagesSquare"></i>Вопросов в чате</span><b id="questions">0</b></div>
+      <div class="metric"><span><i data-icon="CircleCheck"></i>Тестов пройдено</span><b id="done">0</b></div>
+    </section>
+    <section>
+      <h3>Темы</h3>
+      <div id="topics"></div>
+    </section>
+  </aside>
+  <button id="veil" aria-label="Закрыть панель" hidden></button>
+  <dialog id="modal">
+    <div class="dialogHead"><h3 id="caption"></h3><button id="close" aria-label="Закрыть"><i data-icon="X"></i></button></div>
+    <div id="content"></div>
+  </dialog>
+  <div id="busy" role="status" hidden></div>
+</body>
+</html>

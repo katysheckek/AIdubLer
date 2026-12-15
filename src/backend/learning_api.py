@@ -9,6 +9,7 @@ from .ai import (
     analyze_topics,
     answer_question,
     generate_quiz,
+    local_excerpt,
     rank_chunks,
 )
 from .contracts import AttemptCreate, ConversationCreate, ConversationUpdate, MessageCreate, QuizCreate, TopicPlan
@@ -63,13 +64,20 @@ def learning_router(db_path: str | Path, current_owner: Callable, provider: Prov
     @router.post("/conversations/{conversation_id}/messages", status_code=201, tags=["Диалоги"])
     def send_message(study: Study, conversation_id: str, body: MessageCreate) -> dict:
         messages = study.conversation(conversation_id, recent=True)["messages"]
+        previous_id = messages[-1]["id"] if messages else 0
+        if body.local:
+            reply = local_excerpt(body.content, material(study))
+            return study.save_exchange(conversation_id, previous_id, body.content, reply)
         matches = search(study, body.content)
-        if not matches and messages:
+        continuation = body.content.casefold().startswith(
+            ("а это", "а как", "а почему", "объясни подробнее")
+        )
+        if not matches and messages and continuation:
             previous = next(item["content"] for item in reversed(messages) if item["role"] == "user")
             matches = search(study, f"{previous[:800]}\n{body.content}")
         history = [{"role": item["role"], "content": item["content"][:800]} for item in messages]
         reply = answer_question(provider, body.content, history, matches)
-        return study.save_exchange(conversation_id, messages[-1]["id"] if messages else 0, body.content, reply)
+        return study.save_exchange(conversation_id, previous_id, body.content, reply)
 
     @router.get("/quizzes", tags=["Квизы"])
     def quizzes(study: Study) -> list[dict]:
