@@ -44,9 +44,8 @@ header { padding:0 5%; border-bottom:1px solid var(--line) }
 .primary:hover:enabled { background:#c5b6ff; color:#17132c }
 #chat { min-height:0; display:flex; flex:1; flex-direction:column; padding:0 6% 20px }
 #welcome { flex:1; display:flex; flex-direction:column; align-items:center; text-align:center; justify-content:center; min-height:0; overflow:auto }
-#orb { width:min(340px,88%,42vh); height:auto; flex-shrink:1; min-height:60px; object-fit:contain; margin:-28px 0 -7px }
-#guidance { max-width:410px; font-size:16px; margin:10px 0 24px; text-wrap:balance }
-#start { flex:none }
+#guidance { max-width:410px; font-size:16px; margin-top:10px; text-wrap:balance }
+#start { flex:none; margin-top:24px }
 #composer { padding:17px 18px 12px; background:#1b1c26; border-radius:20px; border:1px solid #393949; box-shadow:0 8px 36px #0002; margin-top:14px }
 #composer:focus-within { border-color:#8372cd }
 textarea { width:100%; resize:none; outline:none!important; font-size:16px }
@@ -119,4 +118,4 @@ input { accent-color:var(--accent) }
   #generate { grid-template-columns:1fr 66px }
   #generate button { grid-column:span 2 }
 }
-@media(max-height:570px){ #orb { display:none } #guidance { margin:5px 0 10px } }
+@media(max-height:570px){ #guidance { margin-top:5px } #start { margin-top:10px } }
