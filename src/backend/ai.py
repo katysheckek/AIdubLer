@@ -107,7 +107,8 @@ def _normalized(vector: list[float]) -> list[float]:
 def _terms(text: str) -> set[str]:
     return {
         word[:5] for word in re.findall(r"[^\W\d_]{3,}|\d+", text.casefold())
-        if word not in {"что", "как", "для", "это", "или", "при", "чем", "the", "what", "and", "are"}
+        if word not in {"что", "как", "для", "это", "или", "при", "чем", "the", "what", "and", "are",
+                        "такое", "такой", "такая", "какой", "какие", "сколько", "почему", "какая", "где"}
     }
 
 
@@ -195,6 +196,27 @@ def _source(matches: list[dict], index: int) -> dict:
 
 
 NO_CONTEXT = "В материалах проекта не найдено достаточно информации для ответа."
+
+
+def local_excerpt(question: str, chunks: list[DocumentChunk]) -> dict:
+    terms = _terms(question)
+    best = None
+    best_score = 0
+    for chunk in chunks:
+        for sentence in re.split(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])", chunk.text):
+            words = _terms(sentence)
+            overlap = len(words & terms)
+            if not overlap or overlap < len(terms) * 0.6:
+                continue
+            starts_with_term = sentence.split()[0].casefold()[:5] in terms
+            score = (overlap + 0.25 * starts_with_term) / (1 + len(words) / 100)
+            if score > best_score:
+                best_score = score
+                best = (chunk, sentence)
+    if not best:
+        return {"content": NO_CONTEXT, "status": "no_context", "sources": []}
+    chunk, sentence = best
+    return {"content": sentence, "status": "excerpt", "sources": [_source([asdict(chunk)], 1)]}
 
 
 def answer_question(provider: Provider, question: str, history: list[dict], matches: list[dict]) -> dict:

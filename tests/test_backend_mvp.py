@@ -171,6 +171,27 @@ def test_project_isolation_and_cascade(backend):
     assert client.get(second).status_code == 200
 
 
+def test_local_demo_citation_and_unknown_question(backend):
+    client, _, _, provider, _, other_auth = backend
+    assert client.get("/").status_code == 200
+    project = new_project(client)
+    document = upload(client, project)
+    thread = client.post(f"{project}/conversations", json={}).json()
+    url = f"{project}/conversations/{thread['id']}/messages"
+    reply = client.post(url, json={"content": "Что такое валентность?", "local": True}).json()["assistant"]
+    assert reply["status"] == "excerpt"
+    assert "способность атома" in reply["content"]
+    assert reply["sources"][0]["page_number"] == 4
+    pages = f"{project}/documents/{document['id']}/pages"
+    assert client.get(f"{pages}/4").content.startswith(b"\x89PNG")
+    assert client.get(f"{pages}/4", headers=other_auth).status_code == 404
+    assert client.get(f"{pages}/8").status_code == 404
+    second = client.post(url, json={"content": "Сколько спутников у Марса?", "local": True}).json()
+    assert second["assistant"]["status"] == "no_context"
+    assert second["assistant"]["sources"] == []
+    assert not provider.calls and not provider.embedding_batches
+
+
 @pytest.mark.parametrize("filename, status", [("bad.pdf", 400), ("bad.txt", 415), ("empty.pdf", 400)])
 def test_failed_upload_has_no_side_effects(backend, filename, status):
     client, _, storage, _, _, _ = backend
