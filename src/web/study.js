@@ -131,9 +131,17 @@ function newProject() {
 }
 
 function modeInfo() {
-  $('privacy').textContent = $('mode').value === 'local'
+  const local = $('mode').value === 'local';
+  $('privacy').textContent = local
     ? 'Поиск по словам на этом компьютере'
     : 'Вопрос, фрагменты и недавние сообщения получит OpenRouter';
+  $('question').placeholder = local ? 'Найти цитату в материалах…' : 'Задать вопрос ИИ-тьютору…';
+  if (state.documents.length) {
+    $('guidance').textContent = local
+      ? 'Введите вопрос, чтобы найти цитату в материалах.'
+      : 'ИИ объяснит тему по вашим материалам и покажет источник.';
+  }
+  if ($('simplify')) $('simplify').hidden = local;
 }
 
 function showTab(quiz) {
@@ -150,9 +158,7 @@ function showMessages(messages = []) {
   $('messages').replaceChildren();
   $('question').disabled = $('send').disabled = !ready;
   $('greeting').textContent = ready ? 'Что разберём сегодня?' : state.project ? 'Добавьте материал' : 'С чего начнём?';
-  $('guidance').textContent = ready
-    ? 'Задайте вопрос и откройте источник, чтобы проверить ответ.'
-    : state.project ? 'Загрузите лекцию или конспект, чтобы задавать вопросы по тексту.'
+  $('guidance').textContent = state.project ? 'Загрузите лекцию или конспект, чтобы задавать вопросы по тексту.'
     : 'Создайте проект для лекций, вопросов и тестов.';
   $('start').hidden = ready;
   $('start').replaceChildren(icon(state.project ? 'Upload' : 'Plus'), state.project ? 'Выбрать файл' : 'Создать проект');
@@ -166,12 +172,48 @@ function showMessages(messages = []) {
       author.prepend(icon(message.status === 'ok' ? 'AudioLines' : 'BookOpen'));
       article.append(author);
     }
-    article.append(document.createTextNode(message.content));
-    for (const source of message.sources) article.append(sourceButton(source));
+    if (message.status === 'ok') {
+      renderAnswer(article, message);
+    } else {
+      article.append(document.createTextNode(message.content));
+      for (const source of message.sources) article.append(sourceButton(source));
+    }
     $('messages').append(article);
   }
   $('questions').textContent = messages.filter(message => message.role === 'user').length;
+  if (messages.at(-1)?.status === 'ok') {
+    const simpler = element('button', 'Объясни проще');
+    simpler.id = 'simplify';
+    simpler.onclick = () => {
+      $('question').value = 'Объясни проще';
+      $('composer').requestSubmit();
+    };
+    $('messages').append(simpler);
+  }
+  modeInfo();
   $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+function renderAnswer(article, message) {
+  const sources = [];
+  const refs = new Map();
+  for (const source of message.sources) {
+    let index = sources.findIndex(item => source.page_number &&
+      item.document_id === source.document_id && item.page_number === source.page_number);
+    if (index < 0) index = sources.push(source) - 1;
+    refs.set(source.id, index + 1);
+  }
+  const text = message.content.replace(/[ \t]*(?:\[S\d+\])+/g, group => {
+    if (sources.length === 1) return '';
+    const numbers = [...group.matchAll(/\[(S\d+)\]/g)].map(match => refs.get(match[1]));
+    return ' [' + [...new Set(numbers)].join(', ') + ']';
+  });
+  article.append(document.createTextNode(text.trim()));
+  sources.forEach((source, i) => {
+    const button = sourceButton(source);
+    if (sources.length > 1) button.prepend('[' + (i + 1) + '] ');
+    article.append(button);
+  });
 }
 
 function sourceButton(source) {
@@ -211,11 +253,20 @@ function progress(summary) {
   $('percent').textContent = summary?.percent == null ? '—' : summary.percent + '%';
   $('ring').style.setProperty('--progress', (summary?.percent || 0) + '%');
   $('topics').replaceChildren();
+  $('suggestions').replaceChildren();
   if (!summary?.topics.length) $('topics').append(element('p', 'Здесь появятся результаты тестов по темам.'));
   for (const topic of summary?.topics || []) {
     const metric = element('div', undefined, 'metric');
     metric.append(element('span', topic.name), element('b', topic.last_percent == null ? '—' : topic.last_percent + '%'));
     $('topics').append(metric);
+    if (state.ai && state.documents.length) {
+      const suggestion = element('button', topic.name);
+      suggestion.onclick = () => {
+        $('topic').value = topic.name;
+        $('topic').focus();
+      };
+      $('suggestions').append(suggestion);
+    }
   }
   const next = summary?.recommendation;
   if (next) $('topics').append(element('p', (next.action === 'review' ? 'Повторите тему «' : 'Изучите тему «') + next.topic + '».'));
@@ -262,17 +313,20 @@ async function loadProjects(selectedId) {
   await openChat(null);
   progress();
   if (!current) $('projects').append(row('Plus', 'Новый проект', newProject));
-  const canGenerate = current && state.ai;
-  $('generate').hidden = !canGenerate;
+  $('generate').hidden = $('analyze').hidden = true;
   $('quizHint').textContent = !current ? 'Сначала создайте проект.'
     : !state.ai ? 'Для создания теста нужен ключ OpenRouter в .env. Сохранённые тесты доступны ниже.'
-    : 'От 1 до 10 вопросов. Тему и фрагменты материалов получит OpenRouter.';
+    : 'Сначала загрузите материал.';
   if (!current) return;
   const [documents, threads, summary, quizzes] = await Promise.all([
     projectApi('/documents'), projectApi('/conversations'), projectApi('/progress'), projectApi('/quizzes')
   ]);
   state.documents = documents;
   state.threads = threads;
+  if (state.ai && documents.length) {
+    $('generate').hidden = $('analyze').hidden = false;
+    $('quizHint').textContent = 'От 1 до 10 вопросов. Для подбора тем и создания теста фрагменты материалов получит OpenRouter.';
+  }
   for (const doc of documents) {
     const pdf = doc.original_filename.toLowerCase().endsWith('.pdf');
     $('documents').append(row('FileText', doc.original_filename, () => openSource({
@@ -307,14 +361,15 @@ $('composer').onsubmit = event => {
   event.preventDefault();
   const content = $('question').value.trim();
   if (!content || !state.documents.length) return;
-  run('Ищем ответ в материалах…', async () => {
+  const local = $('mode').value === 'local';
+  run(local ? 'Ищем цитату…' : 'ИИ готовит ответ по материалам…', async () => {
     if (!state.conversation) {
       state.conversation = await projectApi('/conversations', { title: content.slice(0, 65) });
       state.threads.unshift(state.conversation);
       drawThreads();
     }
     const thread = state.conversation;
-    await projectApi('/conversations/' + thread.id + '/messages', { content, local: $('mode').value === 'local' });
+    await projectApi('/conversations/' + thread.id + '/messages', { content, local });
     await openChat(thread);
   }).then(() => $('question').focus());
 };
@@ -381,6 +436,11 @@ function renderQuiz(quiz, result) {
   $('exercise').replaceChildren(form);
   $('exercise').scrollIntoView({ block: 'start' });
 }
+
+$('analyze').onclick = () => run('ИИ подбирает темы…', async () => {
+  await projectApi('/topics/analyze', {});
+  progress(await projectApi('/progress'));
+});
 
 $('generate').onsubmit = event => {
   event.preventDefault();

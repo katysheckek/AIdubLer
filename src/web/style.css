@@ -90,6 +90,10 @@ dialog.preview { width:min(840px,96vw); max-height:94dvh; padding:0 20px 20px }
 #quizzes { overflow:auto; padding:36px 6% }
 #generate { display:grid; grid-template-columns:1fr 70px auto; gap:8px; margin:22px 0 10px }
 #quizList,#exercise { margin-top:24px }
+#analyze { width:auto; padding-inline:14px; color:var(--accent) }
+#suggestions { display:flex; flex-wrap:wrap; gap:8px }
+#suggestions button,#simplify { color:#d5caff; font-size:14px; border:1px solid #413958; padding:7px 12px; overflow-wrap:anywhere }
+#chat:has(#question:not(:placeholder-shown)) #simplify { display:none }
 fieldset { border:0; margin:22px 0; padding:0 }
 legend { font-size:17px; font-weight:600; margin-bottom:9px }
 label { display:flex; align-items:center; gap:8px; cursor:pointer; padding:8px 0 }

@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Callable
 
@@ -68,13 +69,15 @@ def learning_router(db_path: str | Path, current_owner: Callable, provider: Prov
         if body.local:
             reply = local_excerpt(body.content, material(study))
             return study.save_exchange(conversation_id, previous_id, body.content, reply)
-        matches = search(study, body.content)
-        continuation = body.content.casefold().startswith(
-            ("а это", "а как", "а почему", "объясни подробнее")
-        )
-        if not matches and messages and continuation:
-            previous = next(item["content"] for item in reversed(messages) if item["role"] == "user")
-            matches = search(study, f"{previous[:800]}\n{body.content}")
+        follow_up = body.content.casefold().strip(" .?!") in {
+            "объясни проще", "объясни подробнее", "объясни простыми словами",
+            "приведи пример", "а почему", "а как", "а это", "почему", "подробнее",
+        }
+        if follow_up and messages:
+            ids = {source["chunk_id"] for source in messages[-1]["sources"]}
+            matches = [asdict(chunk) for chunk in material(study) if chunk.id in ids]
+        else:
+            matches = search(study, body.content)
         history = [{"role": item["role"], "content": item["content"][:800]} for item in messages]
         reply = answer_question(provider, body.content, history, matches)
         return study.save_exchange(conversation_id, previous_id, body.content, reply)

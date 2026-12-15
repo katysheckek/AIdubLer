@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 import pymupdf
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from src.backend.accounts import claim_project, issue_token
@@ -192,6 +193,48 @@ def test_local_demo_citation_and_unknown_question(backend):
     assert not provider.calls and not provider.embedding_batches
 
 
+def test_quiz_keeps_shuffled_answers_after_reload(backend, monkeypatch):
+    client, _, _, provider, _, _ = backend
+    project = new_project(client)
+    upload(client, project)
+    draft = {"questions": [
+        {"text": f"Вопрос {number}", "options": ["Верный", "Второй", "Третий"],
+         "correct_options": [0], "explanation": "Пример", "source_id": "S1"}
+        for number in range(3)
+    ]}
+    monkeypatch.setattr(provider, "generate", lambda *_: json.dumps(draft))
+    quiz = client.post(f"{project}/quizzes", json={"topic": "Химия", "num_questions": 3}).json()
+    url = f"{project}/quizzes/{quiz['id']}"
+    questions = quiz["questions"]
+    answers = {q["id"]: [q["options"].index("Верный")] for q in questions}
+    assert sorted(value[0] for value in answers.values()) == [0, 1, 2]
+    assert client.get(url).json()["questions"] == questions
+    assert client.post(f"{url}/attempt", json={"answers": answers}).json()["percent"] == 100
+    assert client.get(f"{url}/attempt").json()["percent"] == 100
+
+
+def test_tutor_follow_up_uses_previous_evidence_only(backend):
+    client, _, _, provider, _, _ = backend
+    provider.embedding_model = None
+    project = new_project(client)
+    upload(client, project)
+    thread = client.post(f"{project}/conversations", json={}).json()
+    url = f"{project}/conversations/{thread['id']}/messages"
+
+    def ask(content):
+        return client.post(url, json={"content": content}).json()["assistant"]
+
+    first = ask("Что такое валентность?")
+    assert first["sources"][0]["page_number"] == 4
+    second = ask("Объясни проще")
+    assert second["sources"] == first["sources"]
+    assert provider.calls[1][1]["sources"] == provider.calls[0][1]["sources"][:1]
+    assert provider.calls[1][1]["history"][-1]["content"] == first["content"]
+    assert ask("Сколько спутников у Марса?")["status"] == "no_context"
+    assert ask("Объясни проще")["sources"] == []
+    assert len(provider.calls) == 2
+
+
 @pytest.mark.parametrize("filename, status", [("bad.pdf", 400), ("bad.txt", 415), ("empty.pdf", 400)])
 def test_failed_upload_has_no_side_effects(backend, filename, status):
     client, _, storage, _, _, _ = backend
@@ -351,3 +394,54 @@ def test_openrouter_request_contract(monkeypatch):
     assert provider.generate("tutor", "instruction", {"question": "hello"}) == '{"answer": null}'
     assert payloads[0][0].endswith("/embeddings") and payloads[0][1]["model"] == "test/embed"
     assert payloads[1][0].endswith("/chat/completions") and payloads[1][1]["model"] == "test/chat"
+
+
+@pytest.mark.parametrize("failure", ["timeout", "length", "broken"])
+def test_free_router_recovers_once(monkeypatch, failure):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fake-test-key")
+    for key in ("AIDUBLER_CHAT_MODEL", "AIDUBLER_EMBEDDING_MODEL", "QUIZ_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+    provider = OpenRouter()
+    assert provider.embedding_model is None
+    calls = []
+
+    def request(url, **kwargs):
+        calls.append(kwargs["json"])
+        if len(calls) == 1 and failure == "timeout":
+            raise requests.Timeout()
+        choice = {"message": {"content": '{"questions": []}'}, "finish_reason": "stop"}
+        if len(calls) == 1:
+            choice["message"]["content"] = "{"
+            if failure == "length":
+                choice["finish_reason"] = "length"
+        response = requests.Response()
+        response.status_code = 200
+        response._content = json.dumps({"choices": [choice]}).encode()
+        return response
+
+    monkeypatch.setattr("src.backend.ai.requests.post", request)
+    provider.generate("quiz", "instruction", {"num_questions": 3})
+    assert len(calls) == 2
+    assert all(call["model"] == "openrouter/free" for call in calls)
+    questions = calls[0]["response_format"]["json_schema"]["schema"]["properties"]["questions"]
+    assert questions["minItems"] == questions["maxItems"] == 3
+
+
+@pytest.mark.parametrize("status, detail", [(401, "API-ключ"), (429, "лимит")])
+def test_router_rejects_without_retries_or_secret(monkeypatch, status, detail):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fake-test-key")
+    monkeypatch.setenv("AIDUBLER_CHAT_MODEL", "openrouter/free")
+    calls = []
+
+    def denied(url, **kwargs):
+        calls.append(url)
+        response = requests.Response()
+        response.status_code = status
+        response._content = b'{"error":"fake-test-key"}'
+        return response
+
+    monkeypatch.setattr("src.backend.ai.requests.post", denied)
+    with pytest.raises(AIUnavailableError, match=detail) as exc:
+        OpenRouter().generate("topics", "instruction", {})
+    assert len(calls) == 1
+    assert "fake-test-key" not in str(exc.value)
