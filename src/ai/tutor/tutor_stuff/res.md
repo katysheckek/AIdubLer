@@ -1,5 +1,5 @@
 
-> **python -m src.ai.fragmentation.tutor_tests**
+> **python -m src.ai.tutor.tutor_stuff.tutor_tests**
 
 запускаем из корневой папки проекта 
 (ограничение по запросам, 1 проверка может стоить 0.75 ед. лимита в день)
