@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>AIdubLer · Учебные проекты</title>
+  <script>
+    try {
+      if (localStorage.getItem('aidubler.theme') === 'light') document.documentElement.dataset.theme = 'light';
+    } catch { /* Storage can be disabled. */ }
+  </script>
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/study.js" defer></script>
   <script src="/assets/voice.js" defer></script>
@@ -38,6 +43,14 @@
         </button>
       </div>
       <button id="chatTab" aria-controls="chatPanel" aria-expanded="false"><i data-icon="MessagesSquare"></i>Чат</button>
+      <button id="themeToggle" type="button" aria-label="Включить светлую тему">
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+        </svg>
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/>
+        </svg>
+      </button>
       <button id="stats" class="mobile" aria-label="Прогресс"><i data-icon="ChartPie"></i></button>
     </header>
     <div id="chat">

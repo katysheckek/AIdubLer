@@ -6,6 +6,23 @@ if (token) {
   sessionStorage.setItem('token', token);
 }
 
+function updateThemeLabel() {
+  const light = document.documentElement.dataset.theme === 'light';
+  const label = light ? 'Включить тёмную тему' : 'Включить светлую тему';
+  $('themeToggle').title = label;
+  $('themeToggle').setAttribute('aria-label', label);
+}
+
+$('themeToggle').onclick = () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  updateThemeLabel();
+  try {
+    localStorage.setItem('aidubler.theme', root.dataset.theme);
+  } catch { /* Keep the selected theme for this page. */ }
+};
+updateThemeLabel();
+
 function element(tag, text, className) {
   const item = document.createElement(tag);
   if (text !== undefined) item.textContent = text;
