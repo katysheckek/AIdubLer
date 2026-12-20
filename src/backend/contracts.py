@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, model_validator
 
@@ -70,6 +70,7 @@ class QuizDraft(Input):
 
 class TutorDraft(Input):
     answer: LongText | None
+    kind: Literal["study", "conversation"] = "study"
 
 
 class TopicDraft(Input):

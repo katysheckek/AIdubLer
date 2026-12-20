@@ -39,6 +39,8 @@ class TutorProvider:
         self.calls.append((purpose, payload))
         if purpose == "tutor":
             return json.dumps({"answer": "Свойства веществ описаны в материале [S1]."})
+        if purpose == "quiz_topic":
+            return json.dumps({"relevant": True, "quote": payload["sources"][0]["text"][:75]})
         if purpose == "topics":
             return json.dumps({"topics": [
                 {"name": "Вещества", "prerequisites": []},
@@ -351,3 +353,218 @@ def test_openrouter_request_contract(monkeypatch):
     assert provider.generate("tutor", "instruction", {"question": "hello"}) == '{"answer": null}'
     assert payloads[0][0].endswith("/embeddings") and payloads[0][1]["model"] == "test/embed"
     assert payloads[1][0].endswith("/chat/completions") and payloads[1][1]["model"] == "test/chat"
+
+
+
+def test_delete_source_is_scoped_and_preserves_chat(backend):
+    client, db, _, _, _, other_auth = backend
+    project = new_project(client)
+    doc = upload(client, project)
+    url = f"{project}/documents/{doc['id']}"
+    thread = client.post(f"{project}/conversations", json={"title": "Вопрос"}).json()
+    chat = f"{project}/conversations/{thread['id']}"
+    assert client.post(f"{chat}/messages", json={"content": "Что такое вещество?"}).status_code == 201
+    assert client.delete(url, headers=other_auth).status_code == 404
+    assert Path(doc["storage_path"]).is_file()
+    assert client.delete(url).status_code == 204
+    assert not Path(doc["storage_path"]).exists()
+    assert client.get(f"{project}/documents").json() == []
+    assert client.get(f"{project}/chunks").json() == []
+    assert len(client.get(chat).json()["messages"]) == 2
+    with closing(connect_db(db)) as connection:
+        assert not connection.execute("SELECT * FROM chunk_embeddings").fetchall()
+    assert upload(client, project)["id"] != doc["id"]
+    assert client.delete(url).status_code == 404
+
+
+def test_voice_routes(backend, monkeypatch):
+    client = backend[0]
+
+    def speak(text, speaker):
+        assert speaker == "eugene"
+        return text.encode()
+
+    monkeypatch.setattr("src.main.synthesize", speak)
+    monkeypatch.setattr("src.main.transcribe", lambda data: data.decode())
+    result = client.post("/voice/speak", json={"text": "Привет"})
+    assert result.headers["content-type"] == "audio/wav"
+    assert result.content.decode() == "Привет"
+    assert client.post("/voice/transcribe", files={"file": ("sample.webm", b"test")}).json() == {"text": "test"}
+    assert client.post("/voice/speak", json={"text": "test"}, headers={"Authorization": "Bearer bad"}).status_code == 401
+
+
+
+@pytest.mark.parametrize("answer", [None, "Это мельчайшая частица вещества."])
+def test_molecule_definition_when_tutor_omits_reference(backend, monkeypatch, answer):
+    client, _, _, provider, _, _ = backend
+    project = new_project(client)
+    doc = upload(client, project)
+    thread = client.post(f"{project}/conversations", json={}).json()
+    monkeypatch.setattr(provider, "generate", lambda *_: json.dumps({"answer": answer}))
+    response = client.post(f"{project}/conversations/{thread['id']}/messages",
+                           json={"content": "что такое молекула"})
+    reply = response.json()["assistant"]
+    assert reply["status"] == "excerpt"
+    assert "мельчайшая частица вещества" in reply["content"]
+    assert reply["sources"][0]["document_id"] == doc["id"]
+    assert reply["sources"][0]["page_number"] == 4
+
+
+
+def test_vocabulary_is_limited_to_owned_project(backend, monkeypatch):
+    client, _, _, _, _, other_auth = backend
+    project = new_project(client)
+    upload(client, project)
+    monkeypatch.setattr("src.main.transcribe", lambda data, hints: hints)
+    url = "/voice/transcribe?project_id=" + project.split("/")[-1]
+    audio = {"file": ("sample.webm", b"test")}
+    assert "молекула" in client.post(url, files=audio).json()["text"]
+    assert client.post(url, files=audio, headers=other_auth).status_code == 404
+
+
+
+def test_old_tabs_cannot_trigger_partial_transcription(backend, monkeypatch):
+    client = backend[0]
+    monkeypatch.setattr("src.main.transcribe", lambda *args: pytest.fail("Unexpected transcription"))
+    result = client.post("/voice/transcribe?preview=true", files={"file": ("sample.webm", b"partial")})
+    assert result.json() == {"text": ""}
+
+
+
+def test_tutor_separates_small_talk_new_topics_and_followups(backend):
+    client, _, _, provider, _, _ = backend
+    project = new_project(client)
+    upload(client, project)
+    thread = client.post(project + "/conversations", json={}).json()
+    url = f"{project}/conversations/{thread['id']}/messages"
+
+    def ask(text):
+        return client.post(url, json={"content": text}).json()["assistant"]
+
+    for _ in range(4):
+        ask("Что такое ионы?")
+    before = len(provider.calls), len(provider.embedding_batches)
+    for question in ("Как у тебя дела?", "Как дела", "Привет, как дела?"):
+        answer = ask(question)
+        assert answer["status"] == "conversation" and not answer["sources"]
+    assert before == (len(provider.calls), len(provider.embedding_batches))
+    ask("Привет, что такое молекула?")
+    assert provider.calls[-1][1]["history"] == []
+    ask("Объясни проще.")
+    history = provider.calls[-1][1]["history"]
+    assert len(history) == 2 and "молекула" in history[0]["content"]
+    assert "[S1]" not in history[1]["content"]
+    ask("Как образуются ионы?")
+    assert provider.calls[-1][1]["history"] == []
+
+
+
+def test_banter_does_not_cite_materials(backend, monkeypatch):
+    client, _, _, provider, _, _ = backend
+    project = new_project(client)
+    upload(client, project)
+    thread = client.post(project + "/conversations", json={}).json()
+    url = f"{project}/conversations/{thread['id']}"
+
+    def ask(text):
+        return client.post(url + "/messages", json={"content": text}).json()["assistant"]
+
+    for question in ("Как зовут твою мамку?", "Как за эту мамку?"):
+        reply = ask(question)
+        assert reply["content"] == "Мамку? Серьёзно?"
+        assert reply["sources"] == []
+    assert not provider.calls and not provider.embedding_batches
+    monkeypatch.setattr(provider, "generate", lambda *_: json.dumps({
+        "kind": "conversation", "answer": "А ты с подвохом спрашиваешь? [S1]"}))
+    reply = ask("Как у тебя с юмором?")
+    assert reply["status"] == "conversation" and not reply["sources"]
+    assert reply["content"] == "А ты с подвохом спрашиваешь?"
+    assert client.get(url).json()["messages"][-1]["sources"] == []
+
+@pytest.mark.parametrize("decision, expected", [
+    ({"relevant": False}, 400),
+    ({"relevant": True, "quote": "Вымышленная цитата про барбекю"}, 502),
+    ({"relevant": "false"}, 502),
+])
+def test_quiz_requires_topic_evidence_before_generation(backend, monkeypatch, decision, expected):
+    client, _, _, provider, _, _ = backend
+    project = new_project(client)
+    upload(client, project)
+
+    def verify(purpose, instruction, payload):
+        assert purpose == "quiz_topic"
+        assert payload["topic"] == "Вещества"
+        assert payload["project"]["name"] == "Химия"
+        assert payload["sources"]
+        return json.dumps(decision)
+
+    monkeypatch.setattr(provider, "generate", verify)
+    result = client.post(project + "/quizzes", json={"topic": "Вещества", "num_questions": 1})
+    assert result.status_code == expected
+    assert client.get(project + "/quizzes").json() == []
+    assert client.get(project + "/progress").json()["topics"] == []
+
+
+
+@pytest.mark.parametrize("topic,count", [("кровь", 1), ("барбекю", 3), ("химия барбекю", 1), ("валентность", 10)])
+def test_quiz_requires_enough_mentions_before_ai(backend, topic, count):
+    client, _, _, provider, _, _ = backend
+    project = new_project(client)
+    upload(client, project)
+    response = client.post(project + "/quizzes", json={"topic": topic, "num_questions": count})
+    assert response.status_code == 400
+    assert ("— 9" if topic == "валентность" else "— 0") in response.json()["detail"]
+    assert not provider.calls and not provider.embedding_batches
+    assert client.get(project + "/quizzes").json() == []
+
+
+def test_quiz_counts_related_words_once_across_overlaps_and_copies():
+    from src.ai.fragmentation.chunking import chunk_documents
+    from src.backend.documents import DocumentChunk
+    from src.backend.projects import ValidationError
+    from src.backend.topic_terms import require_topic_mentions
+
+    text = "слово " * 175 + "Молекула, молекулы и молекулярная масса. " + "текст " * 80
+    parts = chunk_documents([{"text": text, "source": "a", "location": "document"}])
+    assert sum("Молекула" in part["text"] for part in parts) == 2
+    chunks = [DocumentChunk(id=i, document_id=doc, page_number=None, **part)
+              for doc in (1, 2) for i, part in enumerate(parts)]
+    require_topic_mentions(chunks, "молекула", 3)
+    with pytest.raises(ValidationError, match="— 3"):
+        require_topic_mentions(chunks, "молекула", 4)
+
+
+def test_duplicate_text_ignores_filename_and_metadata(backend):
+    from io import BytesIO
+    from docx import Document
+
+    client, _, uploads, *_ = backend
+    project = new_project(client)
+    def send(target, name, text):
+        doc = Document()
+        doc.add_paragraph(text)
+        doc.core_properties.title = name
+        data = BytesIO()
+        doc.save(data)
+        return client.post(target + "/documents", files={"file": (name, data.getvalue())})
+
+    assert send(project, "first.docx", "Атом и молекула").status_code == 201
+    second = send(project, "copy.docx", "Атом   и молекула")
+    assert second.status_code == 400 and "first.docx" in second.json()["detail"]
+    assert len(list(uploads.rglob("*.docx"))) == 1
+    assert send(project, "first.docx", "Другой текст").status_code == 201
+    other = client.post("/projects", json={"name": "Другой проект"}).json()["id"]
+    assert send(f"/projects/{other}", "copy.docx", "Атом и молекула").status_code == 201
+
+
+def test_parallel_duplicate_uploads(backend):
+    client, _, uploads, *_ = backend
+    project = new_project(client)
+    def send(name):
+        return client.post(project + "/documents", files={"file": (name, DEMO_PDF.read_bytes())})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(send, ["a.pdf", "b.pdf"]))
+    assert sorted(result.status_code for result in results) == [201, 400]
+    assert len(client.get(project + "/documents").json()) == 1
+    assert len(list(uploads.rglob("*.pdf"))) == 1

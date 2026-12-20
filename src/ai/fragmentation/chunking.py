@@ -24,10 +24,13 @@ for i, chunk in enumerate(split_text(text, 70, 10)):
     print(f"\nЧанк {i + 1}: {chunk}")
 """
 
+CHUNK_OVERLAP = 200
+
+
 def split_text(
            text: str,
      chunk_size: int = 1200,
-        overlap: int = 200,
+        overlap: int = CHUNK_OVERLAP,
 ) -> list[str]:
     """Преобразует пользовательский текст в чанки, размером 1200 символов.
     Может содержать часть другого чанка, перекрытие, чтобы лучше сохранить контекст (200 символов)"""
