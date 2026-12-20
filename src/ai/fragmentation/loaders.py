@@ -33,7 +33,7 @@ SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".pptx"}
 def load_pdf(path: Path) -> list[dict]:
     result = []
 
-    with pymupdf.open(path) as pdf:
+    with pymupdf.open(stream=path.read_bytes(), filetype="pdf") as pdf:
         # PyMuPDF может открыть другой формат или молча восстановить битый PDF.
         if not pdf.is_pdf or pdf.is_repaired or pdf.needs_pass:
             raise ValueError("PDF is damaged, password-protected or invalid")

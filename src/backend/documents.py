@@ -1,3 +1,4 @@
+import secrets
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -5,9 +6,11 @@ from email.errors import HeaderParseError
 from email.header import decode_header, make_header
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import BinaryIO
+from typing import BinaryIO, Iterable
+from itertools import groupby
+from unicodedata import normalize
 
-from src.ai.fragmentation.chunking import chunk_documents
+from src.ai.fragmentation.chunking import CHUNK_OVERLAP, chunk_documents
 from src.ai.fragmentation.loaders import SUPPORTED_EXTENSIONS, load_document
 
 from .db import connect_db
@@ -84,6 +87,38 @@ def _process_document(path: Path, original_filename: str) -> list[dict]:
     return chunks
 
 
+def material_text(parts: Iterable[tuple[int, str]]) -> str:
+    """Reassemble ordered chunks, counting their shared text only once."""
+    previous = ""
+    result = []
+    for index, text in parts:
+        overlap = 0
+        if index:
+            # split_text strips up to one boundary space at either end.
+            for size in range(CHUNK_OVERLAP, CHUNK_OVERLAP - 3, -1):
+                if previous[-size:] == text[:size]:
+                    overlap = size
+                    break
+        if not overlap:
+            result.append(" ")
+        result.append(text[overlap:])
+        previous = text
+    return normalize("NFC", " ".join("".join(result).split()))
+
+
+def _reject_duplicate(connection, project_id: int, chunks: list[dict]) -> None:
+    candidate = material_text((part["chunk_index"], part["text"]) for part in chunks)
+    rows = connection.execute(
+        """SELECT d.id, d.original_filename, c.chunk_index, c.text
+           FROM documents d JOIN document_chunks c ON c.document_id = d.id
+           WHERE d.project_id = ? ORDER BY d.id, c.id""",
+        (project_id,),
+    )
+    for (_, name), parts in groupby(rows, key=lambda row: (row["id"], row["original_filename"])):
+        if candidate == material_text((part["chunk_index"], part["text"]) for part in parts):
+            raise ValidationError(f"Этот материал уже есть в проекте под именем «{name}».")
+
+
 def upload_document(
     db_path: str | Path,
     storage_dir: str | Path,
@@ -133,15 +168,17 @@ def upload_document(
                     (project_id, owner_id, project.created_at),
                 ).fetchone() is None:
                     raise ProjectNotFoundError(f"Проект с ID {project_id} не найден.")
+                _reject_duplicate(connection, project_id, chunks)
                 cursor = connection.execute(
                     """
                     INSERT INTO documents (
-                        project_id, original_filename, storage_path,
+                        id, project_id, original_filename, storage_path,
                         size_bytes, created_at
-                    ) VALUES (?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        project_id, original_filename, str(stored_path),
+                        # Old citations must not point at a new upload after a deletion.
+                        secrets.randbelow(2**52) + 1, project_id, original_filename, str(stored_path),
                         size_bytes, created_at,
                     ),
                 )
@@ -217,3 +254,24 @@ def list_project_chunks(
             (project_id, owner_id),
         ).fetchall()
     return [DocumentChunk(**dict(row)) for row in rows]
+
+
+def delete_document(db_path, storage_dir, project_id: int, document_id: int, *, owner_id: int) -> None:
+    with closing(connect_db(db_path)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT storage_path FROM documents JOIN projects ON projects.id = documents.project_id "
+            "WHERE documents.id = ? AND projects.id = ? AND projects.owner_id = ?",
+            (document_id, project_id, owner_id),
+        ).fetchone()
+        if row is None:
+            raise ProjectNotFoundError("Источник не найден.")
+        path = Path(row["storage_path"])
+        expected = Path(storage_dir).resolve() / str(project_id)
+        if path.parent != expected or path.resolve().parent != expected:
+            raise ValidationError("Некорректный путь к источнику.")
+        connection.execute("DELETE FROM documents WHERE id = ?", (document_id,))
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            raise ValidationError("Закройте файл и повторите удаление.") from error

@@ -8,6 +8,8 @@ from .ai import (
     Provider,
     analyze_topics,
     answer_question,
+    conversational_reply,
+    followup_history,
     generate_quiz,
     local_excerpt,
     rank_chunks,
@@ -16,6 +18,7 @@ from .contracts import AttemptCreate, ConversationCreate, ConversationUpdate, Me
 from .documents import DocumentChunk, list_project_chunks
 from .learning import Learning
 from .projects import ValidationError, get_project
+from .topic_terms import require_topic_mentions
 
 
 def learning_router(db_path: str | Path, current_owner: Callable, provider: Provider) -> APIRouter:
@@ -50,7 +53,14 @@ def learning_router(db_path: str | Path, current_owner: Callable, provider: Prov
 
     @router.get("/conversations/{conversation_id}", tags=["Диалоги"])
     def conversation(study: Study, conversation_id: str) -> dict:
-        return study.conversation(conversation_id)
+        result = study.conversation(conversation_id)
+        # Hide spurious citations in old small-talk exchanges without rewriting saved text.
+        messages = result["messages"]
+        for question, reply in zip(messages, messages[1:]):
+            if (question["role"] == "user" and reply["status"] == "ok"
+                    and conversational_reply(question["content"])):
+                reply.update(status="conversation", sources=[])
+        return result
 
     @router.patch("/conversations/{conversation_id}", tags=["Диалоги"])
     def rename_conversation(study: Study, conversation_id: str, body: ConversationUpdate) -> dict:
@@ -68,15 +78,12 @@ def learning_router(db_path: str | Path, current_owner: Callable, provider: Prov
         if body.local:
             reply = local_excerpt(body.content, material(study))
             return study.save_exchange(conversation_id, previous_id, body.content, reply)
-        matches = search(study, body.content)
-        continuation = body.content.casefold().startswith(
-            ("а это", "а как", "а почему", "объясни подробнее")
-        )
-        if not matches and messages and continuation:
-            previous = next(item["content"] for item in reversed(messages) if item["role"] == "user")
-            matches = search(study, f"{previous[:800]}\n{body.content}")
-        history = [{"role": item["role"], "content": item["content"][:800]} for item in messages]
-        reply = answer_question(provider, body.content, history, matches)
+        reply = conversational_reply(body.content)
+        if reply is None:
+            history = followup_history(body.content, messages)
+            query = body.content if not history else f"{history[0]['content']}\n{body.content}"
+            matches = search(study, query)
+            reply = answer_question(provider, body.content, history, matches)
         return study.save_exchange(conversation_id, previous_id, body.content, reply)
 
     @router.get("/quizzes", tags=["Квизы"])
@@ -85,8 +92,10 @@ def learning_router(db_path: str | Path, current_owner: Callable, provider: Prov
 
     @router.post("/quizzes", status_code=201, tags=["Квизы"])
     def create_quiz(study: Study, body: QuizCreate) -> dict:
-        matches = search(study, body.topic, 5)
-        questions = generate_quiz(provider, body.topic, body.num_questions, matches)
+        chunks = material(study)
+        require_topic_mentions(chunks, body.topic, body.num_questions)
+        matches = rank_chunks(db_path, study.project_id, study.owner_id, chunks, body.topic, provider, 5)
+        questions = generate_quiz(provider, body.topic, body.num_questions, matches, project=study.project)
         return study.create_quiz(body.topic, questions)
 
     @router.get("/quizzes/{quiz_id}", tags=["Квизы"])

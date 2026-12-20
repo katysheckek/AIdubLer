@@ -19,10 +19,12 @@ from src.backend.documents import (
     DocumentChunk,
     DocumentTooLargeError,
     UnsupportedFormatError,
+    delete_document,
     list_documents,
     list_project_chunks,
     upload_document,
 )
+from src.backend.voice import SpeechRequest, synthesize, transcribe, vocabulary
 from src.backend.learning import LearningConflictError, LearningRecordNotFoundError
 from src.backend.learning_api import learning_router
 from src.backend.projects import (
@@ -75,7 +77,7 @@ def create_app(
 
     @app.get("/capabilities")
     def capabilities(owner_id: Owner) -> dict:
-        return {"ai": bool(provider.api_key) if isinstance(provider, OpenRouter) else True}
+        return provider.status() if isinstance(provider, OpenRouter) else {"ai": True}
 
     @app.get("/projects/{project_id}/documents/{document_id}/pages/{page}", tags=["Материалы"])
     def pdf_page(project_id: int, document_id: int, page: int, owner_id: Owner) -> Response:
@@ -147,6 +149,26 @@ def create_app(
     @app.delete("/projects/{project_id}", status_code=204, tags=["Проекты"])
     def delete(project_id: int, owner_id: Owner) -> Response:
         delete_project(db_path, project_id, owner_id=owner_id, storage_dir=storage_dir)
+        return Response(status_code=204)
+
+    @app.post("/voice/transcribe")
+    def recognize(file: UploadFile, owner_id: Owner, project_id: int | None = None, preview: bool = False):
+        if preview:  # Older tabs may still send partial recordings.
+            return {"text": ""}
+        data = file.file.read(4 * 1024 * 1024 + 1)
+        hints = ""
+        if project_id is not None:
+            hints = vocabulary(list_project_chunks(db_path, project_id, owner_id=owner_id))
+        return {"text": transcribe(data, hints) if hints else transcribe(data)}
+
+    @app.post("/voice/speak")
+    def speak(body: SpeechRequest, owner_id: Owner):
+        audio = synthesize(body.text, body.speaker)
+        return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @app.delete("/projects/{project_id}/documents/{document_id}", status_code=204)
+    def remove_document(project_id: int, document_id: int, owner_id: Owner):
+        delete_document(db_path, storage_dir, project_id, document_id, owner_id=owner_id)
         return Response(status_code=204)
 
     @app.post("/projects/{project_id}/documents", status_code=201, tags=["Материалы"])
